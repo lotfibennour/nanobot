@@ -783,6 +783,69 @@ def channels_login():
 
 
 # ============================================================================
+# Orchestrator Commands
+# ============================================================================
+
+orchestrator_app = typer.Typer(help="Manage orchestrated agent swarms")
+app.add_typer(orchestrator_app, name="orchestrator")
+
+@orchestrator_app.command("run")
+def orchestrator_run(
+    config_file: str = typer.Argument(..., help="Path to the YAML orchestrator config file"),
+    verbose: bool = typer.Option(False, "--verbose", "-v", help="Verbose output"),
+):
+    """Run an orchestrated swarm of agents based on a YAML configuration."""
+    from loguru import logger
+    from nanobot.config.loader import load_config
+    from nanobot.bus.queue import MessageBus
+    from nanobot.orchestrator.manager import SwarmOrchestrator
+    import asyncio
+
+    if verbose:
+        import logging
+        logging.basicConfig(level=logging.DEBUG)
+        logger.enable("nanobot")
+    else:
+        logger.disable("nanobot")
+
+    console.print(f"{__logo__} Starting nanobot orchestrator with config {config_file}...")
+
+    base_config = load_config()
+    bus = MessageBus()
+    provider = _make_provider(base_config)
+
+    config_path = Path(config_file)
+    if not config_path.exists():
+        console.print(f"[red]Error: Configuration file not found at {config_path}[/red]")
+        raise typer.Exit(1)
+
+    orchestrator = SwarmOrchestrator(
+        config_path=config_path,
+        workspace=base_config.workspace_path,
+        bus=bus,
+        provider=provider,
+        base_config=base_config
+    )
+
+    async def run_orchestrator():
+        await orchestrator.run()
+
+        # Dispatch a test task to the first agent if it exists
+        if orchestrator.agents:
+            first_agent_name = list(orchestrator.agents.keys())[0]
+            console.print(f"Dispatching test task to {first_agent_name}...")
+            await orchestrator.dispatch_task(first_agent_name, "Hello, please introduce yourself and your role.")
+
+        # Keep the event loop running
+        while True:
+            await asyncio.sleep(1)
+
+    try:
+        asyncio.run(run_orchestrator())
+    except KeyboardInterrupt:
+        console.print("\nShutting down orchestrator...")
+
+# ============================================================================
 # Status Commands
 # ============================================================================
 
